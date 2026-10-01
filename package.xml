@@ -35,6 +35,9 @@
   <depend>image_transport_plugins</depend>
   <depend>v4l-utils</depend>
 
+  <!-- Only required for publishing SensorStatuses on other_camera_sensor_statuses -->
+  <depend>robot_msgs_r2</depend>
+
   <!-- Only required for MJPEG to RGB converison -->
   <depend>ffmpeg</depend>
 

@@ -46,6 +46,9 @@
 #include <opencv2/opencv.hpp>
 #include <opencv2/calib3d.hpp>
 
+#include "robot_msgs_r2/msg/sensor_status.hpp"
+#include "robot_msgs_r2/msg/sensor_statuses.hpp"
+
 #include "usb_cam/usb_cam.hpp"
 
 
@@ -71,6 +74,7 @@ public:
   void set_v4l2_params();
   void update();
   void publish();
+  void publish_sensor_status();
   bool take_and_send_image();
   bool take_and_send_image_mjpeg();
   void flip_image_180(sensor_msgs::msg::Image &img);
@@ -91,6 +95,16 @@ public:
   std::shared_ptr<image_transport::CameraPublisher> m_image_publisher;
   rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr m_compressed_image_publisher;
   rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr m_compressed_cam_info_publisher;
+
+  // Reports this camera's capture liveness on the shared
+  // "other_camera_sensor_statuses" topic for cameras - like this one that are
+  // not used for obstacle detection. Published on its own timer (not every
+  // update() tick, which runs at the capture framerate) to match the cadence
+  // other publishers on this topic use (e.g. the line-follower node, 1.5s).
+  rclcpp::Publisher<robot_msgs_r2::msg::SensorStatuses>::SharedPtr
+      m_camera_sensor_status_pub;
+  rclcpp::TimerBase::SharedPtr m_sensor_status_pub_timer;
+  bool m_last_capture_successful{false};
 
   parameters_t m_parameters;
 

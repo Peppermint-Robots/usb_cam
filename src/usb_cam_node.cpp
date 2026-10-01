@@ -39,33 +39,25 @@ const char BASE_TOPIC_NAME[] = "image_raw";
 namespace usb_cam
 {
 
-UsbCamNode::UsbCamNode(const rclcpp::NodeOptions & node_options)
-: Node("usb_cam", node_options),
-  m_camera(new usb_cam::UsbCam()),
-  m_image_msg(new sensor_msgs::msg::Image()),
-  m_compressed_img_msg(nullptr),
-  m_image_publisher(std::make_shared<image_transport::CameraPublisher>(
-      image_transport::create_camera_publisher(this, BASE_TOPIC_NAME,
-      rclcpp::QoS {100}.get_rmw_qos_profile()))),
-  m_compressed_image_publisher(nullptr),
-  m_compressed_cam_info_publisher(nullptr),
-  m_parameters(),
-  m_camera_info_msg(new sensor_msgs::msg::CameraInfo()),
-  m_service_capture(
-    this->create_service<std_srvs::srv::SetBool>(
-      "set_capture",
-      std::bind(
-        &UsbCamNode::service_capture,
-        this,
-        std::placeholders::_1,
-        std::placeholders::_2,
-        std::placeholders::_3))),
-  m_enable_undistortion(false),
-  m_undistorted_image_publisher(nullptr),
-  m_undistorted_image_msg(nullptr),
-  m_undistorted_camera_info_msg(nullptr),
-  m_undistort_maps_initialized(false)
-{
+UsbCamNode::UsbCamNode(const rclcpp::NodeOptions &node_options)
+    : Node("usb_cam", node_options), m_camera(new usb_cam::UsbCam()),
+      m_image_msg(new sensor_msgs::msg::Image()), m_compressed_img_msg(nullptr),
+      m_image_publisher(std::make_shared<image_transport::CameraPublisher>(
+          image_transport::create_camera_publisher(
+              this, BASE_TOPIC_NAME, rclcpp::QoS{100}.get_rmw_qos_profile()))),
+      m_compressed_image_publisher(nullptr),
+      m_compressed_cam_info_publisher(nullptr),
+      m_camera_sensor_status_pub(
+          this->create_publisher<robot_msgs_r2::msg::SensorStatuses>(
+              "other_camera_sensor_statuses", rclcpp::SensorDataQoS())),
+      m_parameters(), m_camera_info_msg(new sensor_msgs::msg::CameraInfo()),
+      m_service_capture(this->create_service<std_srvs::srv::SetBool>(
+          "set_capture",
+          std::bind(&UsbCamNode::service_capture, this, std::placeholders::_1,
+                    std::placeholders::_2, std::placeholders::_3))),
+      m_enable_undistortion(false), m_undistorted_image_publisher(nullptr),
+      m_undistorted_image_msg(nullptr), m_undistorted_camera_info_msg(nullptr),
+      m_undistort_maps_initialized(false) {
   // declare params
   this->declare_parameter("camera_name", "default_cam");
   this->declare_parameter("camera_info_url", "");
@@ -110,6 +102,7 @@ UsbCamNode::~UsbCamNode()
   m_camera_info.reset();
   m_timer.reset();
   m_publish_timer.reset();
+  m_sensor_status_pub_timer.reset();
   m_service_capture.reset();
   m_parameters_callback_handle.reset();
 
@@ -290,6 +283,12 @@ void UsbCamNode::init()
   m_publish_timer = this->create_wall_timer(
     std::chrono::milliseconds(static_cast<int64_t>(publish_period_ms)),
     std::bind(&UsbCamNode::publish, this));
+
+  // Match the publish rate of other publishers on other_camera_sensor_statuses
+  // (e.g. the line-follower node)
+  m_sensor_status_pub_timer = this->create_wall_timer(
+      std::chrono::milliseconds(1500),
+      std::bind(&UsbCamNode::publish_sensor_status, this));
 }
 
 void UsbCamNode::get_params()
@@ -559,17 +558,30 @@ rcl_interfaces::msg::SetParametersResult UsbCamNode::parameters_callback(
 
 void UsbCamNode::update()
 {
+  bool isSuccessful = false;
   if (m_camera->is_capturing()) {
     // If the camera exposure longer higher than the framerate period
     // then that caps the framerate.
     // auto t0 = now();
-    bool isSuccessful = (m_parameters.pixel_format_name == "mjpeg") ?
-      take_and_send_image_mjpeg() :
-      take_and_send_image();
+    isSuccessful = (m_parameters.pixel_format_name == "mjpeg")
+                       ? take_and_send_image_mjpeg()
+                       : take_and_send_image();
     if (!isSuccessful) {
       RCLCPP_WARN_ONCE(this->get_logger(), "USB camera did not respond in time.");
     }
   }
+
+  // Store the latest result, don't publish yet
+  m_last_capture_successful = isSuccessful;
+}
+
+void UsbCamNode::publish_sensor_status() {
+  robot_msgs_r2::msg::SensorStatuses sensor_statuses;
+  robot_msgs_r2::msg::SensorStatus sensor_status;
+  sensor_status.sensor_name = m_parameters.camera_name;
+  sensor_status.status = m_last_capture_successful;
+  sensor_statuses.statuses.push_back(sensor_status);
+  m_camera_sensor_status_pub->publish(sensor_statuses);
 }
 
 void UsbCamNode::publish()
