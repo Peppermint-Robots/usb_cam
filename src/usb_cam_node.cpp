@@ -490,15 +490,17 @@ void UsbCamNode::flip_image_180(sensor_msgs::msg::Image &img) {
 /// downstream consumers (rectification, the undistortion path below) stay
 /// geometrically correct. Focal lengths and distortion coefficients are
 /// unaffected by a 180-degree rotation.
+/// Pixel centres sit at integer coordinates 0..W-1, so cv::flip maps column u
+/// to (W - 1) - u; the principal point must be mapped the same way.
 void UsbCamNode::flip_camera_info_180(sensor_msgs::msg::CameraInfo &info) {
   if (info.k[0] == 0.0) {
     return; // uncalibrated, nothing meaningful to adjust
   }
-  info.k[2] = info.width - info.k[2];
-  info.k[5] = info.height - info.k[5];
+  info.k[2] = (info.width - 1.0) - info.k[2];
+  info.k[5] = (info.height - 1.0) - info.k[5];
   if (info.p.size() == 12) {
-    info.p[2] = info.width - info.p[2];
-    info.p[6] = info.height - info.p[6];
+    info.p[2] = (info.width - 1.0) - info.p[2];
+    info.p[6] = (info.height - 1.0) - info.p[6];
   }
 }
 
