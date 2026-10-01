@@ -468,32 +468,20 @@ bool UsbCamNode::take_and_send_image()
 }
 
 /// @brief Rotate a raw image message 180 degrees in place, for an upside-down
-/// camera mount. 4:2:2 packed formats (yuyv/uyvy) are rotated at
-/// 2-pixel-macropixel granularity so the Y/U/Y/V byte order within each
-/// macropixel is preserved -- only row order and macropixel order within a row
-/// are reversed, which is exactly what a 180-degree rotation requires.
+/// camera mount.
 void UsbCamNode::flip_image_180(sensor_msgs::msg::Image &img) {
-  int type;
-  int cols = img.width;
-  if (img.encoding == "mono8") {
-    type = CV_8UC1;
-  } else if (img.encoding == "rgb8" || img.encoding == "bgr8") {
-    type = CV_8UC3;
-  } else if (img.encoding == "yuyv" || img.encoding == "yuv422" ||
-             img.encoding == "uyvy") {
-    type = CV_8UC4;
-    cols = img.width / 2;
-  } else {
-    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
-                         "flip_180 requested but encoding '%s' is not "
-                         "supported for in-driver rotation",
-                         img.encoding.c_str());
+  if (img.encoding != "rgb8" && img.encoding != "bgr8") {
+    RCLCPP_WARN_THROTTLE(
+        this->get_logger(), *this->get_clock(), 5000,
+        "flip_180 requested but encoding '%s' is not "
+        "supported for in-driver rotation (only 'rgb8'/'bgr8' are)",
+        img.encoding.c_str());
     return;
   }
 
-  cv::Mat src(img.height, cols, type, img.data.data(), img.step);
+  cv::Mat src(img.height, img.width, CV_8UC3, img.data.data(), img.step);
   std::vector<uint8_t> flipped(img.data.size());
-  cv::Mat dst(img.height, cols, type, flipped.data(), img.step);
+  cv::Mat dst(img.height, img.width, CV_8UC3, flipped.data(), img.step);
   cv::flip(src, dst, -1); // flip across both axes == 180 degree rotation
   img.data.swap(flipped);
 }
