@@ -721,6 +721,11 @@ void UsbCamNode::init_undistortion_maps()
 
 void UsbCamNode::undistort_image()
 {
+  // Undistorting is expensive, skip it while nobody is listening
+  if (m_undistorted_image_publisher->getNumSubscribers() == 0) {
+    return;
+  }
+
   // Initialize maps on first call
   if (!m_undistort_maps_initialized) {
     init_undistortion_maps();
