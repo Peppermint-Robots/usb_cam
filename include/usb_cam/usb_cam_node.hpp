@@ -132,7 +132,10 @@ public:
   cv::Mat m_camera_matrix;
   cv::Mat m_distortion_coeffs;
   bool m_undistort_maps_initialized;
+  // Parts of the undistorted image that have a source in the raw image, the rest stays black
+  std::vector<cv::Rect> m_undistort_regions;
   void init_undistortion_maps();
+  void init_undistort_regions(const cv::Size & raw_size);
   void undistort_image();
 };
 }  // namespace usb_cam

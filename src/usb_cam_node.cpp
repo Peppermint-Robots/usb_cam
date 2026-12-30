@@ -708,6 +708,8 @@ void UsbCamNode::init_undistortion_maps()
     }
   }
 
+  init_undistort_regions(cv::Size(m_parameters.image_width, m_parameters.image_height));
+
   // Setup undistorted camera info (identity rectification, no distortion)
   *m_undistorted_camera_info_msg = cam_info;
   m_undistorted_camera_info_msg->distortion_model = "plumb_bob";
@@ -718,6 +720,54 @@ void UsbCamNode::init_undistortion_maps()
   m_undistorted_camera_info_msg->k[5] = new_camera_matrix.at<double>(1, 2);
   m_undistorted_camera_info_msg->p[2] = new_camera_matrix.at<double>(0, 2);
   m_undistorted_camera_info_msg->p[6] = new_camera_matrix.at<double>(1, 2);
+}
+
+/// @brief Find the parts of the undistorted image worth remapping. Splits it into tiles, drops
+/// the ones that are entirely black and joins neighbours in a row. Expects a CV_16SC2 map.
+void UsbCamNode::init_undistort_regions(const cv::Size & raw_size)
+{
+  constexpr int TILE_SIZE = 32;
+  const cv::Mat & map = m_undistort_map1;
+
+  // From -1, as a pixel just outside the raw image still blends with its edge
+  const auto has_source = [&](const cv::Rect & tile) {
+    for (int y = tile.y; y < tile.y + tile.height; ++y) {
+      const auto * raw = map.ptr<cv::Vec2s>(y);
+      for (int x = tile.x; x < tile.x + tile.width; ++x) {
+        if (raw[x][0] >= -1 && raw[x][0] < raw_size.width &&
+            raw[x][1] >= -1 && raw[x][1] < raw_size.height) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  m_undistort_regions.clear();
+  double area = 0.0;
+  for (int y = 0; y < map.rows; y += TILE_SIZE) {
+    const int height = std::min(TILE_SIZE, map.rows - y);
+    cv::Rect region;  // current run of tiles, empty if none
+    for (int x = 0; x < map.cols; x += TILE_SIZE) {
+      const cv::Rect tile(x, y, std::min(TILE_SIZE, map.cols - x), height);
+      if (has_source(tile)) {
+        region |= tile;  // union, an empty region becomes the tile
+      } else if (!region.empty()) {
+        m_undistort_regions.push_back(region);
+        region = cv::Rect();
+      }
+    }
+    if (!region.empty()) {
+      m_undistort_regions.push_back(region);
+    }
+  }
+  for (const auto & region : m_undistort_regions) {
+    area += region.area();
+  }
+
+  RCLCPP_INFO(
+    this->get_logger(), "Undistorting %.0f%% of the output image in %zu regions, rest is black",
+    100.0 * area / map.size().area(), m_undistort_regions.size());
 }
 
 void UsbCamNode::undistort_image()
@@ -774,9 +824,12 @@ void UsbCamNode::undistort_image()
     cv::Mat dst_image(size, src_image.type(), m_undistorted_image_msg->data.data(), step);
 
     // Pixels with no source in the raw image are left as they are
-    cv::remap(
-      src_image, dst_image, m_undistort_map1, m_undistort_map2, cv::INTER_LINEAR,
-      cv::BORDER_TRANSPARENT);
+    for (const auto & region : m_undistort_regions) {
+      cv::Mat dst_region = dst_image(region);
+      cv::remap(
+        src_image, dst_region, m_undistort_map1(region), m_undistort_map2(region),
+        cv::INTER_LINEAR, cv::BORDER_TRANSPARENT);
+    }
 
     m_undistorted_image_msg->header = m_image_msg->header;
     m_undistorted_image_msg->height = size.height;
