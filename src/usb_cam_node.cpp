@@ -667,15 +667,16 @@ void UsbCamNode::init_undistortion_maps()
       RCLCPP_INFO(
         this->get_logger(), "Undistorted image size: %dx%d", image_size.width, image_size.height);
 
-      // Lookup table for cv::remap: for every output pixel, map1 holds the raw x and map2 the raw y
-      // to copy from, found by applying the lens distortion (k1-k4) to that pixel's direction.
+      // Lookup table for cv::remap: which raw position each output pixel copies from, found by
+      // applying the lens distortion (k1-k4) to that pixel's direction. CV_16SC2 is fixed-point:
+      // map1 holds the whole-pixel (x, y), map2 the fraction in 1/32 pixel steps.
       cv::fisheye::initUndistortRectifyMap(
         m_camera_matrix,
         m_distortion_coeffs,
         cv::Mat(),
         new_camera_matrix,
         image_size,
-        CV_32FC1,
+        CV_16SC2,
         m_undistort_map1,
         m_undistort_map2);
       
@@ -695,7 +696,7 @@ void UsbCamNode::init_undistortion_maps()
         cv::Mat(),
         new_camera_matrix,
         image_size,
-        CV_32FC1,
+        CV_16SC2,
         m_undistort_map1,
         m_undistort_map2);
       
