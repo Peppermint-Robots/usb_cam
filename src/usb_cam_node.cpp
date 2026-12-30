@@ -626,14 +626,49 @@ void UsbCamNode::init_undistortion_maps()
   }
 
   cv::Size image_size(m_parameters.image_width, m_parameters.image_height);
+  cv::Mat new_camera_matrix = m_camera_matrix.clone();
 
   // Check distortion model
   if (cam_info.distortion_model == "equidistant" || cam_info.distortion_model == "fisheye") {
     // Fisheye model
     RCLCPP_INFO(this->get_logger(), "Initializing fisheye undistortion maps");
-    cv::Mat new_camera_matrix = m_camera_matrix.clone();
-    
     try {
+      // Create a larger undistorted img so that at the same focal length, it holds the whole
+      // raw image
+      const double cx = m_camera_matrix.at<double>(0, 2);
+      const double cy = m_camera_matrix.at<double>(1, 2);
+      // Get number of columns and rows (co-ordinates) of distorted img from number of pixels
+      const double right = image_size.width - 1.0;    // 640 - 1 = 639
+      const double bottom = image_size.height - 1.0;  // 480 - 1 = 479
+      // Get corner co-ordinates of distorted image
+      const std::vector<cv::Point2d> raw_corners{
+        {0.0, 0.0}, {right, 0.0}, {0.0, bottom}, {right, bottom}};
+      std::vector<cv::Point2d> corners;
+      // Find the corners of the straightened out img
+      cv::fisheye::undistortPoints(
+        raw_corners, corners, m_camera_matrix, m_distortion_coeffs, cv::Mat(), m_camera_matrix);
+      // Compute the extremes of the corners
+      cv::Point2d corners_min = corners.front();
+      cv::Point2d corners_max = corners.front();
+      // Keep the smallest and largest x and y co-ordinates
+      for (const auto & corner : corners) {
+        corners_min.x = std::min(corners_min.x, corner.x);
+        corners_min.y = std::min(corners_min.y, corner.y);
+        corners_max.x = std::max(corners_max.x, corner.x);
+        corners_max.y = std::max(corners_max.y, corner.y);
+      }
+
+      // Since pixels can't be negative, adjust the centre accordingly
+      new_camera_matrix.at<double>(0, 2) = cx - corners_min.x;
+      new_camera_matrix.at<double>(1, 2) = cy - corners_min.y;
+      // Compute width and height of undistorted img by rounding UP
+      image_size.width = cvCeil(corners_max.x - corners_min.x) + 1;
+      image_size.height = cvCeil(corners_max.y - corners_min.y) + 1;
+      RCLCPP_INFO(
+        this->get_logger(), "Undistorted image size: %dx%d", image_size.width, image_size.height);
+
+      // Lookup table for cv::remap: for every output pixel, map1 holds the raw x and map2 the raw y
+      // to copy from, found by applying the lens distortion (k1-k4) to that pixel's direction.
       cv::fisheye::initUndistortRectifyMap(
         m_camera_matrix,
         m_distortion_coeffs,
@@ -646,15 +681,13 @@ void UsbCamNode::init_undistortion_maps()
       
       m_undistort_maps_initialized = true;
       RCLCPP_INFO(this->get_logger(), "Fisheye undistortion maps initialized successfully");
-    } catch (const cv::Exception& e) {
+    } catch (const cv::Exception & e) {
       RCLCPP_ERROR(this->get_logger(), "Failed to initialize fisheye undistortion maps: %s", e.what());
       return;
     }
   } else {
     // Standard pinhole model
     RCLCPP_INFO(this->get_logger(), "Initializing standard undistortion maps");
-    cv::Mat new_camera_matrix = m_camera_matrix.clone();
-    
     try {
       cv::initUndistortRectifyMap(
         m_camera_matrix,
@@ -678,6 +711,12 @@ void UsbCamNode::init_undistortion_maps()
   *m_undistorted_camera_info_msg = cam_info;
   m_undistorted_camera_info_msg->distortion_model = "plumb_bob";
   m_undistorted_camera_info_msg->d = {0.0, 0.0, 0.0, 0.0, 0.0};
+  m_undistorted_camera_info_msg->width = image_size.width;
+  m_undistorted_camera_info_msg->height = image_size.height;
+  m_undistorted_camera_info_msg->k[2] = new_camera_matrix.at<double>(0, 2);
+  m_undistorted_camera_info_msg->k[5] = new_camera_matrix.at<double>(1, 2);
+  m_undistorted_camera_info_msg->p[2] = new_camera_matrix.at<double>(0, 2);
+  m_undistorted_camera_info_msg->p[6] = new_camera_matrix.at<double>(1, 2);
 }
 
 void UsbCamNode::undistort_image()
