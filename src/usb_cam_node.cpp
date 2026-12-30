@@ -759,21 +759,25 @@ void UsbCamNode::undistort_image()
       return;
     }
 
-    // Apply undistortion
-    cv::Mat dst_image;
-    cv::remap(src_image, dst_image, m_undistort_map1, m_undistort_map2, cv::INTER_LINEAR);
+    // Undistort straight into the message buffer, which is kept between frames
+    const cv::Size size = m_undistort_map1.size();
+    const size_t step = size.width * src_image.elemSize();
 
-    // Convert back to ROS message
+    // New bytes are zero (black), and resize does nothing after the first frame
+    m_undistorted_image_msg->data.resize(step * size.height);
+    cv::Mat dst_image(size, src_image.type(), m_undistorted_image_msg->data.data(), step);
+
+    // Pixels with no source in the raw image are left as they are
+    cv::remap(
+      src_image, dst_image, m_undistort_map1, m_undistort_map2, cv::INTER_LINEAR,
+      cv::BORDER_TRANSPARENT);
+
     m_undistorted_image_msg->header = m_image_msg->header;
-    m_undistorted_image_msg->height = dst_image.rows;
-    m_undistorted_image_msg->width = dst_image.cols;
+    m_undistorted_image_msg->height = size.height;
+    m_undistorted_image_msg->width = size.width;
     m_undistorted_image_msg->encoding = out_encoding;
-    m_undistorted_image_msg->step = dst_image.step;
+    m_undistorted_image_msg->step = step;
     m_undistorted_image_msg->is_bigendian = false;
-    
-    size_t size = dst_image.step * dst_image.rows;
-    m_undistorted_image_msg->data.resize(size);
-    memcpy(&m_undistorted_image_msg->data[0], dst_image.data, size);
 
     // Update and publish undistorted camera info
     m_undistorted_camera_info_msg->header = m_image_msg->header;
