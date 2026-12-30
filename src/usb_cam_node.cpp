@@ -44,7 +44,7 @@ UsbCamNode::UsbCamNode(const rclcpp::NodeOptions &node_options)
       m_image_msg(new sensor_msgs::msg::Image()), m_compressed_img_msg(nullptr),
       m_image_publisher(std::make_shared<image_transport::CameraPublisher>(
           image_transport::create_camera_publisher(
-              this, BASE_TOPIC_NAME, rclcpp::QoS{100}.get_rmw_qos_profile()))),
+              this, BASE_TOPIC_NAME, rclcpp::QoS{5}.get_rmw_qos_profile()))),
       m_compressed_image_publisher(nullptr),
       m_compressed_cam_info_publisher(nullptr),
       m_camera_sensor_status_pub(
@@ -209,7 +209,7 @@ void UsbCamNode::init()
     std::string preview_topic = m_parameters.camera_name + "/preview/image_raw";
     m_undistorted_image_publisher = std::make_shared<image_transport::CameraPublisher>(
       image_transport::create_camera_publisher(this, preview_topic,
-      rclcpp::QoS {100}.get_rmw_qos_profile()));
+      rclcpp::QoS {5}.get_rmw_qos_profile()));
     RCLCPP_INFO(this->get_logger(), "Fisheye undistortion enabled - will publish on '%s/preview/image_raw' and '%s/preview/camera_info' topics", 
       m_parameters.camera_name.c_str(), m_parameters.camera_name.c_str());
   }
